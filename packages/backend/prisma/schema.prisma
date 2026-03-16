@@ -1,0 +1,187 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Customer {
+  id            String   @id @default(cuid())
+  walletAddress String   @unique @map("wallet_address")
+  customerId    String   @unique @map("customer_id")
+
+  // Personal Information
+  firstName   String   @map("first_name")
+  lastName    String   @map("last_name")
+  email       String   @unique
+  phone       String?
+  dateOfBirth DateTime @map("date_of_birth")
+  nationality String
+
+  // KYC Data
+  kycStatus KycStatus @default(PENDING) @map("kyc_status")
+  kycHash   String?   @map("kyc_hash")
+  idType    String?   @map("id_type")
+  idNumber  String?   @map("id_number")
+
+  // Risk Profile
+  riskScore    Int          @default(50) @map("risk_score")
+  riskCategory RiskCategory @default(MEDIUM) @map("risk_category")
+
+  // Compliance
+  isVerified       Boolean @default(false) @map("is_verified")
+  isBlacklisted    Boolean @default(false) @map("is_blacklisted")
+  blacklistReason  String? @map("blacklist_reason")
+
+  // Blockchain
+  blockchainTxHash String? @map("blockchain_tx_hash")
+
+  // Timestamps
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  sentTransactions     Transaction[] @relation("Sender")
+  receivedTransactions Transaction[] @relation("Receiver")
+  riskFactors          RiskFactor[]
+
+  @@map("customers")
+}
+
+model Transaction {
+  id             String   @id @default(cuid())
+  txId           String   @unique @map("tx_id")
+  blockchainHash String?  @map("blockchain_hash")
+
+  fromAddress String @map("from_address")
+  toAddress   String @map("to_address")
+
+  sender   Customer @relation("Sender", fields: [fromAddress], references: [walletAddress])
+  receiver Customer @relation("Receiver", fields: [toAddress], references: [walletAddress])
+
+  amount   Decimal @db.Decimal(18, 8)
+  currency String  @default("ETH")
+  category String
+
+  isFlagged Boolean           @default(false) @map("is_flagged")
+  riskScore Int               @default(0) @map("risk_score")
+  status    TransactionStatus @default(PENDING)
+
+  timestamp  DateTime  @default(now())
+  reviewedAt DateTime? @map("reviewed_at")
+
+  flags TransactionFlag[]
+
+  @@map("transactions")
+  @@index([fromAddress])
+  @@index([toAddress])
+  @@index([timestamp])
+}
+
+model TransactionFlag {
+  id            String      @id @default(cuid())
+  transactionId String      @map("transaction_id")
+  transaction   Transaction @relation(fields: [transactionId], references: [id])
+
+  type     String
+  reason   String
+  severity FlagSeverity
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("transaction_flags")
+}
+
+model RiskFactor {
+  id         String   @id @default(cuid())
+  customerId String   @map("customer_id")
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  factor String
+  weight Int
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("risk_factors")
+}
+
+enum KycStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum RiskCategory {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TransactionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  UNDER_REVIEW
+}
+
+enum FlagSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+// =============================================
+// DATA WAREHOUSE / ANALYTICS TABLES
+// =============================================
+
+model TransactionSummary {
+  id              String   @id @default(cuid())
+  periodStart     DateTime @map("period_start")
+  periodEnd       DateTime @map("period_end")
+  periodType      String   @map("period_type") // "HOURLY" | "DAILY"
+  totalCount      Int      @map("total_count")
+  totalVolume     Decimal  @db.Decimal(18, 8) @map("total_volume")
+  avgRiskScore    Float    @map("avg_risk_score")
+  flaggedCount    Int      @map("flagged_count")
+  approvedCount   Int      @map("approved_count")
+  rejectedCount   Int      @map("rejected_count")
+  uniqueSenders   Int      @map("unique_senders")
+  uniqueReceivers Int      @map("unique_receivers")
+  categoryBreakdown Json?  @map("category_breakdown")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  @@unique([periodStart, periodType])
+  @@map("transaction_summaries")
+}
+
+model RiskSnapshot {
+  id            String   @id @default(cuid())
+  snapshotAt    DateTime @map("snapshot_at")
+  lowCount      Int      @map("low_count")
+  mediumCount   Int      @map("medium_count")
+  highCount     Int      @map("high_count")
+  criticalCount Int      @map("critical_count")
+  avgScore      Float    @map("avg_score")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("risk_snapshots")
+}
+
+model AnomalyLog {
+  id            String   @id @default(cuid())
+  transactionId String?  @map("transaction_id")
+  walletAddress String   @map("wallet_address")
+  anomalyType   String   @map("anomaly_type")
+  severity      String
+  details       Json?
+  detectedAt    DateTime @default(now()) @map("detected_at")
+
+  @@index([walletAddress])
+  @@index([detectedAt])
+  @@map("anomaly_logs")
+}
